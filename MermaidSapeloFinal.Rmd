@@ -1,0 +1,1337 @@
+---
+title: "SapeloMermaidsFINAL"
+author: "Preul-Stimetz"
+date: "2026-12-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+rm(list=ls())
+
+setwd("~/Courses/Fall 2026/Sapelo/Mermaid Group Project/Mermaid Code")
+
+library(tidyverse)
+library(lme4)
+library(lmerTest)
+library(nlme)
+library(glmmTMB)
+library(emmeans)
+library(performance)
+library(ggeffects)
+library(see)
+library(DHARMa)
+library(AICcmodavg)
+library(rstatix)
+library(ggpubr)
+library(ggpattern)
+library(ggpmisc)
+library(patchwork)
+library(gridExtra)
+library(plotly)
+
+mermaid_palette <- c(
+  "#142BFF",
+  "#FF1744", 
+  "#00CFA8", 
+  "#B026FF", 
+  "#00E5FF", 
+  "#FFD000", 
+  "#FF00A8", 
+  "#7CFC00", 
+  "#5B8CFF"  
+)
+```
+
+```{r import data and combine to master sheet}
+days <- c(
+  "16-Oct", "17-Oct", "18-Oct", "19-Oct",
+  "20-Oct", "21-Oct", "22-Oct", "23-Oct"
+)
+
+beverage_vars <- c(
+  "Water", "Coffee", "HerbalTea", "Milk",
+  "PBR", "TwoHearted", "Modelo", "SparklingWater",
+  "IPA", "McLime", "McNormal", "SummerShandy",
+  "OrangeShandy", "LimeShandy", "SpottedCow", "Wine"
+)
+
+demo <- read.csv("demographics.csv") %>%
+  mutate(
+    Person = str_squish(as.character(Person)),
+    mermaid.name = str_squish(as.character(mermaid.name))
+  )
+
+stress <- read.csv("stress.csv") %>%
+  select(-any_of(c(
+    "Notes.comments", "X",
+    "how.hungover.are.you.0...none..5..extremely.",
+    "X.1", "X.2", "X.3"
+  ))) %>%
+  rename(
+    Day = day,
+    Person = person,
+    MaritimeForest = percent.time.woods,
+    WetLab = percent.of.day.in.lab,
+    CoastalDune = percent.of.day.in.dunes,
+    SaltMarsh = percent.of.day.in.marsh,
+    Beach = percentage.of.day.spent.on.beach,
+    Morning = pre.field.work.feeling,
+    Afternoon = post.field.work.feelings,
+    Evening = post.beer.feelings
+  ) %>%
+  mutate(
+    Person = str_squish(as.character(Person)),
+    Day = factor(as.character(Day), levels = days)
+  )
+
+diet <- read.csv("diet.csv") %>%
+  mutate(
+    Person = str_squish(as.character(Person)),
+    Day = factor(as.character(Day), levels = days),
+    Wine = coalesce(as.numeric(Wine), 0) +
+      coalesce(as.numeric(Other), 0)
+  ) %>%
+  select(-any_of("Other")) %>%
+  mutate(
+    across(
+      all_of(beverage_vars),
+      ~ replace_na(as.numeric(.x), 0)
+    )
+  )
+
+mermaid_all <- stress %>%
+  full_join(diet, by = c("Person", "Day")) %>%
+  full_join(demo, by = "Person") %>%
+  mutate(
+    across(
+      any_of(c("Person", "mermaid.name")),
+      ~ str_squish(as.character(.x))
+    )
+  )
+
+daily_data <- mermaid_all %>%
+  mutate(
+    MermaidID = factor(mermaid.name),
+    Day = factor(as.character(Day), levels = days),
+    Day_num = as.numeric(Day)
+  ) %>%
+  arrange(MermaidID, Day)
+
+stress_long <- daily_data %>%
+  select(
+    MermaidID, Day, Day_num,
+    Morning, Afternoon, Evening
+  ) %>%
+  pivot_longer(
+    cols = c(Morning, Afternoon, Evening),
+    names_to = "Stress_Period",
+    values_to = "Stress"
+  ) %>%
+  mutate(
+    Stress_Period = factor(
+      Stress_Period,
+      levels = c("Morning", "Afternoon", "Evening")
+    ),
+    Day_c = Day_num - mean(Day_num, na.rm = TRUE)
+  )
+
+stress_daily_mean <- daily_data %>%
+  group_by(MermaidID, Day, Day_num) %>%
+  summarise(
+    Mean_Stress = mean(
+      c(Morning, Afternoon, Evening),
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+```
+
+```{r, drivers of stress, base model}
+daily_data <- mermaid_all %>%
+  mutate(
+    MermaidID = as.factor(mermaid.name),
+    Day_num = as.numeric(Day)) %>%
+    arrange(mermaid.name, Day)
+
+stress_long <- daily_data %>%
+  select(
+    MermaidID, Day, Day_num,
+    Morning, Afternoon, Evening
+  ) %>%
+  pivot_longer(
+    cols = c(Morning, Afternoon, Evening),
+    names_to = "Stress_Period",
+    values_to = "Stress"
+  ) %>%
+  mutate(
+    Stress_Period = factor(
+      Stress_Period,
+      levels = c("Morning", "Afternoon", "Evening")
+    ),
+    Day_c = Day_num - mean(Day_num, na.rm = TRUE)
+  )
+
+stress_summary <- stress_long %>%
+  group_by(MermaidID, Stress_Period) %>%
+  summarise(
+    Mean_Stress = mean(Stress, na.rm = TRUE),
+    SD_Stress = sd(Stress, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+mermaid_stress_summary <- stress_long %>%
+  group_by(MermaidID) %>%
+  summarise(
+    Mean_Stress = mean(Stress, na.rm = TRUE),
+    SD_Stress = sd(Stress, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Mean_Stress))
+
+time_day_model <- lmer(
+  Stress ~ Stress_Period * Day_c + (1 | MermaidID),
+  data = stress_long
+)
+
+anova(time_day_model)
+summary(time_day_model)
+
+emmeans(
+  time_day_model,
+  pairwise ~ Stress_Period,
+  adjust = "tukey"
+)
+
+individual_null <- lmer(
+  Stress ~ Stress_Period * Day_c +
+    (1 | MermaidID:Day_num),
+  data = stress_long,
+  REML = FALSE
+)
+
+individual_model <- lmer(
+  Stress ~ MermaidID + Stress_Period * Day_c +
+    (1 | MermaidID:Day_num),
+  data = stress_long,
+  REML = FALSE
+)
+
+anova(individual_null, individual_model)
+
+individual_emmeans <- emmeans(
+  individual_model,
+  ~ MermaidID
+)
+
+pairs(individual_emmeans, adjust = "tukey")
+
+#############
+## make final figure
+stress_boxplot <- ggplot(
+  stress_long,
+  aes(x = Day, y = Stress, fill = Stress_Period)) +
+  geom_boxplot(
+    color = "black",
+    linewidth = 0.7,
+    alpha = 0.85,
+    outlier.shape = NA,
+    position = position_dodge(width = 0.8)) +
+  scale_fill_grey(
+    name = "Time of Day",
+    start = 0.85,
+    end = 0.35) +
+  scale_y_continuous(
+    limits = c(0, 7),
+    breaks = 0:7,
+    expand = expansion(mult = c(0.02, 0.02))) +
+  labs(x = "Day", y = "Optimism") +
+  theme_minimal() +
+  theme(
+    axis.line = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.title = element_text(size = 19, face = "bold", color = "black"),
+    axis.text = element_text(size = 16, color = "black"),
+    axis.text.x = element_text(
+      size = 16, angle = 45, hjust = 1, color = "black"),
+    legend.title = element_text(size = 17, face = "bold"),
+    legend.text = element_text(size = 15),
+    legend.key.size = unit(0.8, "cm"),
+    legend.position = "right" )
+
+stress_daily_mean <- daily_data %>%
+  group_by(MermaidID, Day, Day_num) %>%
+  summarise(
+    Mean_Stress = mean(
+      c(Morning, Afternoon, Evening),
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+
+stress_trajectory <- ggplot(
+  stress_daily_mean,
+  aes(
+    x = Day_num,
+    y = Mean_Stress,
+    color = MermaidID,
+    group = MermaidID)) +
+  geom_line(linewidth = 1.1, alpha = 0.5) +
+  geom_point(size = 2.8, alpha = 0.6) +
+  scale_color_manual(
+    name = "Mermaid ID",
+    values = mermaid_palette) +
+  scale_x_continuous(
+    breaks = 1:8,
+    labels = levels(daily_data$Day)) +
+  scale_y_continuous(
+    limits = c(0, 8),
+    breaks = 0:8) +
+  labs(
+    x = "Day",
+    y = "Mean Daily Optimism") +
+  theme_minimal() +
+  theme(axis.line = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.title = element_text(size = 19, face = "bold", color = "black"),
+    axis.text = element_text(size = 16, color = "black"),
+    axis.text.x = element_text(
+      size = 16, angle = 45, hjust = 1, color = "black"),
+    legend.title = element_text(size = 17, face = "bold"),
+    legend.text = element_text(size = 15),
+    legend.key.size = unit(0.8, "cm"),
+    legend.position = "right" )
+
+stress_histogram <- ggplot(stress_long, aes(x = Stress)) +
+  geom_histogram(
+    binwidth = 1,
+    boundary = 0.5,
+    color = "black",
+    fill = "grey70"
+  ) +
+  scale_x_continuous(breaks = 1:11, limits = c(0.5, 11)) +
+  labs(
+    x = "Optimism",
+    y = "Frequency") +
+  theme_minimal()+
+  theme(
+    axis.line = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks.length = unit(0.2, "cm"),
+    axis.title = element_text(size = 19, face = "bold", color = "black"),
+    axis.text = element_text(size = 16, color = "black"),
+    axis.text.x = element_text(
+      size = 16, color = "black"),
+    legend.title = element_text(size = 17, face = "bold"),
+    legend.text = element_text(size = 15),
+    legend.key.size = unit(0.8, "cm"),
+    legend.position = "right" )
+
+ggsave("stress_boxplot.png", stress_boxplot, width = 11, height = 8, dpi = 300)
+ggsave("stress_trajectory.png", stress_trajectory, width = 11, height = 8, dpi = 300)
+ggsave("stress_histogram.png",stress_histogram,width = 11,height = 8,dpi = 300)
+
+```
+
+```{r, habitat and demo}
+habitats <- c(
+  "Beach", "SaltMarsh", "CoastalDune",
+  "MaritimeForest", "WetLab"
+)
+
+demographic_vars <- c(
+  "gender", "grade.in.school", "MS.or.PhD", "Department"
+)
+
+daily_data <- daily_data %>%
+  mutate(across(all_of(habitats), ~ replace_na(.x, 0)))
+
+habitat_long <- daily_data %>%
+  select(MermaidID, Day, Day_num, all_of(habitats)) %>%
+  pivot_longer(
+    cols = all_of(habitats),
+    names_to = "Habitat",
+    values_to = "Percent"
+  )
+
+habitat_summary <- daily_data %>%
+  group_by(MermaidID) %>%
+  summarise(
+    across(
+      all_of(habitats),
+      list(
+        Mean = ~ mean(.x, na.rm = TRUE),
+        SD = ~ sd(.x, na.rm = TRUE)
+      ),
+      .names = "{.col}_{.fn}"
+    ),
+    .groups = "drop"
+  )
+
+habitat_individual_model <- lmer(
+  Percent ~ Habitat * MermaidID +
+    (1 | MermaidID:Day),
+  data = habitat_long
+)
+
+anova(habitat_individual_model)
+
+habitat_emmeans <- emmeans(
+  habitat_individual_model,
+  ~ Habitat | MermaidID
+)
+
+pairs(habitat_emmeans, adjust = "tukey")
+
+stress_habitat <- stress_long %>%
+  left_join(
+    daily_data %>%
+      select(
+        MermaidID, Day_num,
+        all_of(habitats)
+      ) %>%
+      distinct(),
+    by = c("MermaidID", "Day_num")
+  )
+
+habitat_null <- lmer(
+  Stress ~ Stress_Period + Day_num +
+    (1 | MermaidID),
+  data = stress_habitat,
+  REML = FALSE
+)
+
+habitat_stress_models <- setNames(
+  lapply(habitats, function(h) {
+    lmer(
+      as.formula(
+        paste(
+          "Stress ~", h,
+          "+ Stress_Period + Day_num + (1 | MermaidID)"
+        )
+      ),
+      data = stress_habitat,
+      REML = FALSE
+    )
+  }),
+  habitats
+)
+
+habitat_model_AIC <- do.call(
+  AIC,
+  c(list(habitat_null), habitat_stress_models)
+)
+
+habitat_model_LRT <- lapply(
+  habitat_stress_models,
+  function(model) anova(habitat_null, model)
+)
+
+habitat_model_summaries <- lapply(
+  habitat_stress_models,
+  summary
+)
+
+habitat_model_AIC
+habitat_model_LRT
+habitat_model_summaries
+
+####################
+stress_long <- stress_long %>%
+  left_join(
+    daily_data %>%
+      select(
+        MermaidID,
+        all_of(demographic_vars)
+      ) %>%
+      distinct(),
+    by = "MermaidID"
+  )
+
+demographic_null <- lmer(
+  Stress ~ Stress_Period + Day_num +
+    (1 | MermaidID),
+  data = stress_long,
+  REML = FALSE
+)
+
+demographic_models <- setNames(
+  lapply(demographic_vars, function(v) {
+    lmer(
+      as.formula(
+        paste(
+          "Stress ~", v,
+          "+ Stress_Period + Day_num + (1 | MermaidID)"
+        )
+      ),
+      data = stress_long,
+      REML = FALSE
+    )
+  }),
+  demographic_vars
+)
+
+demographic_AIC <- do.call(
+  AIC,
+  c(list(demographic_null), demographic_models)
+)
+
+demographic_LRT <- lapply(
+  demographic_models,
+  function(model) anova(demographic_null, model)
+)
+
+demographic_AIC
+demographic_LRT
+```
+
+```{r diet formatting and count model}
+diet_long <- mermaid_all %>%
+  mutate(
+    MermaidID = str_squish(as.character(mermaid.name)),
+    Day = as.character(Day)
+  ) %>%
+  pivot_longer(
+    cols = all_of(beverage_vars),
+    names_to = "Forage",
+    values_to = "Count"
+  ) %>%
+  mutate(
+    Forage = recode(
+      Forage,
+      "HerbalTea" = "Herbal Tea",
+      "TwoHearted" = "Two Hearted",
+      "SparklingWater" = "Sparkling Water",
+      "SummerShandy" = "Summer Shandy",
+      "OrangeShandy" = "Orange Shandy",
+      "LimeShandy" = "Lime Shandy",
+      "SpottedCow" = "Spotted Cow"
+    )
+  )
+
+diet_analysis <- diet_long %>%
+  mutate(
+    MermaidID = factor(MermaidID, levels = levels(daily_data$MermaidID)),
+    Day = factor(Day, levels = days),
+    Day_num = as.numeric(Day),
+    Forage = str_squish(Forage),
+    Count = replace_na(as.numeric(Count), 0),
+    Count = if_else(Forage == "Water", Count / 8, Count),
+    Alcohol = factor(
+      if_else(
+        Forage %in% c(
+          "Wine", "PBR", "Two Hearted", "Modelo", "IPA",
+          "McLime", "McNormal", "Summer Shandy",
+          "Orange Shandy", "Lime Shandy", "Spotted Cow"
+        ),
+        "Alcohol", "NonAlcohol"
+      ),
+      levels = c("NonAlcohol", "Alcohol")
+    )
+  ) %>%
+  filter(!is.na(MermaidID), !is.na(Day))
+
+drink_totals <- diet_analysis %>%
+  group_by(MermaidID, Day, Day_num) %>%
+  summarise(
+    Total_Drinks = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+drink_summary <- drink_totals %>%
+  group_by(MermaidID) %>%
+  summarise(
+    Mean_Drinks = mean(Total_Drinks, na.rm = TRUE),
+    SD_Drinks = sd(Total_Drinks, na.rm = TRUE),
+    N = n(),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Mean_Drinks))
+
+##########
+# overall drink count
+drink_number_null <- gls(
+  Total_Drinks ~ Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID),
+  data = drink_totals,
+  method = "ML"
+)
+
+drink_number_model <- gls(
+  Total_Drinks ~ MermaidID + Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID),
+  data = drink_totals,
+  method = "ML"
+)
+
+drink_number_id <- gls(
+  Total_Drinks ~ MermaidID,
+  correlation = corAR1(form = ~ Day_num | MermaidID),
+  data = drink_totals,
+  method = "ML"
+)
+
+anova(drink_number_id, drink_number_model)
+AIC(drink_number_null, drink_number_id, drink_number_model)
+
+
+emmeans(
+  drink_number_model,
+  pairwise ~ MermaidID,
+  adjust = "tukey"
+)
+
+#############
+# alc vs no alc
+diet_daily_long <- diet_analysis %>%
+  group_by(MermaidID, Day, Day_num, Alcohol) %>%
+  summarise(
+    Total_Forage = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+alcohol_wide <- diet_daily_long %>%
+  pivot_wider(
+    names_from = Alcohol,
+    values_from = Total_Forage,
+    values_fill = 0
+  ) %>%
+  mutate(
+    Difference = NonAlcohol - Alcohol,
+    Day_c = Day_num - mean(Day_num)
+  )
+
+alcohol_summary <- alcohol_wide %>%
+  group_by(MermaidID) %>%
+  summarise(
+    Mean_NonAlcohol = mean(NonAlcohol),
+    Mean_Alcohol = mean(Alcohol),
+    Mean_Difference = mean(Difference),
+    SD_Difference = sd(Difference),
+    .groups = "drop"
+  )
+
+alcohol_difference_null <- gls(
+  Difference ~ Day_c,
+  correlation = corAR1(form = ~ Day_num | MermaidID),
+  data = alcohol_wide,
+  method = "ML"
+)
+
+alcohol_difference_model <- gls(
+  Difference ~ MermaidID + Day_c,
+  correlation = corAR1(form = ~ Day_num | MermaidID),
+  data = alcohol_wide,
+  method = "ML"
+)
+
+AIC(alcohol_difference_null, alcohol_difference_model)
+anova(alcohol_difference_null, alcohol_difference_model)
+
+
+alcohol_emmeans <- emmeans(
+  alcohol_difference_model,
+  ~ MermaidID
+)
+
+drink_type_plot <- diet_analysis %>%
+  group_by(MermaidID, Alcohol) %>%
+  summarise(
+    Total_Drinks = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+drink_boxplot <- diet_analysis %>%
+  group_by(MermaidID, Day, Alcohol) %>%
+  summarise(
+    Count = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+
+```
+
+```{r, diet composition}
+
+drink_type_summary <- diet_analysis %>%
+  group_by(MermaidID, Forage) %>%
+  summarise(
+    Total = sum(Count, na.rm = TRUE),
+    Mean_Daily = mean(Count, na.rm = TRUE),
+    SD_Daily = sd(Count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+diet_frequency <- drink_type_summary %>%
+  group_by(Forage) %>%
+  summarise(Frequency = sum(Total), .groups = "drop") %>%
+  arrange(Frequency)
+
+total_frequency <- ggplot(
+  diet_frequency,
+  aes(x = reorder(Forage, Frequency), y = Frequency)
+) +
+  geom_col(fill = "grey60", color = "black") +
+  coord_flip() +
+  labs(x = "Diet Item", y = "Total Consumption Frequency") +
+  theme_classic()
+
+ggsave("total_frequency.png", total_frequency, width = 11, height = 8, dpi = 300)
+
+drink_proportions <- drink_type_summary %>%
+  filter(Forage != "Water") %>%
+  group_by(MermaidID) %>%
+  mutate(Proportion = Total / sum(Total)) %>%
+  ungroup() %>%
+  mutate(
+    Alcohol = factor(
+      if_else(
+        Forage %in% c(
+          "Wine", "PBR", "Two Hearted", "Modelo", "IPA",
+          "McLime", "McNormal", "Summer Shandy",
+          "Orange Shandy", "Lime Shandy", "Spotted Cow"
+        ),
+        "Alcohol", "NonAlcohol"
+      ),
+      levels = c("NonAlcohol", "Alcohol")
+    ),
+    Beer = factor(
+      if_else(
+        Forage %in% c(
+          "PBR", "Two Hearted", "Modelo", "IPA",
+          "McLime", "McNormal", "Summer Shandy",
+          "Orange Shandy", "Lime Shandy", "Spotted Cow"
+        ),
+        "Beer", "NonBeer"
+      ),
+      levels = c("NonBeer", "Beer")
+    ),
+    Forage_Plot = if_else(Beer == "Beer", "Beer", as.character(Forage)),
+    Forage_Plot = factor(
+      Forage_Plot,
+      levels = c("Coffee", "Herbal Tea", "Milk", "Sparkling Water", "Beer", "Wine")
+    )
+  )
+
+overallprop <- ggplot(
+  drink_proportions,
+  aes(x = MermaidID, y = Proportion, fill = Forage_Plot)
+) +
+  geom_col(width = 0.8, color = NA) +
+  scale_y_continuous(
+    labels = scales::percent_format(),
+    expand = c(0, 0)
+  ) +
+  labs(
+    x = "Mermaid",
+    y = "Proportion of Total Forage (%)",
+    fill = "Drink Type"
+  ) +
+  theme_classic() +
+  theme(
+    # Axis lines and ticks
+    axis.line = element_line(linewidth = 1.4, color = "black"),
+    axis.ticks = element_line(linewidth = 1.3, color = "black"),
+    axis.ticks.length = unit(0.25, "cm"),
+
+    # Axis titles and labels
+    axis.title = element_text(size = 22, face = "bold", color = "black"),
+    axis.text.y = element_text(size = 17, color = "black"),
+    axis.text.x = element_text(
+      size = 16,
+      angle = 45,
+      hjust = 1,
+      vjust = 1,
+      color = "black"
+    ),
+
+    # Legend
+    legend.title = element_text(size = 19, face = "bold"),
+    legend.text = element_text(size = 16),
+    legend.key.size = unit(0.9, "cm"),
+    legend.spacing.y = unit(0.3, "cm"),
+
+    plot.margin = margin(15, 20, 15, 15)
+  )
+
+
+ggsave("overallprop.png", overallprop, width = 11, height = 8, dpi = 300)
+
+```
+
+```{r, models}
+#############################
+drink_daily <- diet_analysis %>%
+  group_by(MermaidID, Day, Day_num, Forage) %>%
+  summarise(
+    Total_Forage = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+drink_type_additive <- gls(
+  Total_Forage ~ Forage + MermaidID + Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID/Forage),
+  data = drink_daily,
+  method = "ML"
+)
+
+drink_type_model <- gls(
+  Total_Forage ~ Forage * MermaidID + Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID/Forage),
+  data = drink_daily,
+  method = "ML"
+)
+
+AIC(drink_type_additive, drink_type_model)
+anova(drink_type_additive, drink_type_model)
+summary(drink_type_model)
+
+drink_type_emmeans <- emmeans(
+  drink_type_model,
+  pairwise ~ Forage | MermaidID,
+  adjust = "tukey"
+)
+
+drink_type_emmeans
+#############
+diet_profiles <- diet_analysis %>%
+  mutate(
+    Forage_Plot = if_else(
+      Forage %in% c(
+        "PBR", "Two Hearted", "Modelo", "IPA",
+        "McLime", "McNormal", "Summer Shandy",
+        "Orange Shandy", "Lime Shandy", "Spotted Cow"
+      ),
+      "Beer", as.character(Forage)
+    )
+  ) %>%
+  group_by(MermaidID, Day, Forage_Plot) %>%
+  summarise(Daily_Count = sum(Count, na.rm = TRUE), .groups = "drop") %>%
+  group_by(MermaidID, Forage_Plot) %>%
+  summarise(
+    Mean_Daily = mean(Daily_Count, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = Forage_Plot,
+    values_from = Mean_Daily,
+    values_fill = 0
+  )
+
+diet_cor <- diet_profiles %>%
+  select(-MermaidID) %>%
+  cor(method = "spearman", use = "pairwise.complete.obs")
+
+diet_cor_long <- as.data.frame(as.table(diet_cor))
+
+diet_cor_results <- expand_grid(
+  Item1 = colnames(diet_profiles)[-1],
+  Item2 = colnames(diet_profiles)[-1]
+) %>%
+  filter(Item1 < Item2) %>%
+  rowwise() %>%
+  mutate(
+    Test = list(cor.test(
+      diet_profiles[[Item1]],
+      diet_profiles[[Item2]],
+      method = "spearman",
+      exact = FALSE
+    )),
+    Correlation = unname(Test$estimate),
+    P_value = Test$p.value
+  ) %>%
+  ungroup() %>%
+  mutate(
+    P_adjusted = p.adjust(P_value, method = "BH"),
+    Significant = P_adjusted < 0.05
+  )
+
+diet_cor_plot <- bind_rows(
+  diet_cor_results %>%
+    transmute(Var1 = Item1, Var2 = Item2, Correlation, P_adjusted, Significant),
+  diet_cor_results %>%
+    transmute(Var1 = Item2, Var2 = Item1, Correlation, P_adjusted, Significant),
+  tibble(
+    Var1 = colnames(diet_cor),
+    Var2 = colnames(diet_cor),
+    Correlation = 1,
+    P_adjusted = NA_real_,
+    Significant = FALSE
+  )
+)
+
+diet_cor_plot <- diet_cor_plot %>%
+  mutate(
+    Label = if_else(
+      Significant,
+      paste0(round(Correlation, 2), "*"),
+      as.character(round(Correlation, 2))
+    )
+  )
+
+diet_cor_figure <- ggplot(
+  diet_cor_plot,
+  aes(Var1, Var2, fill = Correlation)
+) +
+  geom_tile(color = "white") +
+  geom_tile(
+    data = filter(diet_cor_plot, Significant),
+    fill = NA,
+    color = "black",
+    linewidth = 1
+  ) +
+  geom_text(
+    aes(label = Label, fontface = if_else(Significant, "bold", "plain")),
+    size = 3
+  ) +
+  scale_fill_gradient2(
+    low = "#B026FF",
+    mid = "white",
+    high = "#00CFA8",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  labs(
+    x = "Diet Item",
+    y = "Diet Item",
+    fill = "Spearman\nCorrelation"
+  ) +
+  coord_fixed() +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+diet_cor_figure
+
+summary(drink_number_model)
+AIC(drink_number_null, drink_number_model)
+anova(drink_number_null, drink_number_model)
+
+
+```
+
+```{r, stress and drinks}
+  
+stress_daily <- daily_data %>%
+  mutate(
+    Mean_Stress = rowMeans(
+      select(., Morning, Afternoon, Evening),
+      na.rm = TRUE
+    ),
+    Mean_Stress = if_else(is.nan(Mean_Stress), NA_real_, Mean_Stress)
+  ) %>%
+  select(MermaidID, Day, Mean_Stress)
+
+diet_stress_plot <- diet_analysis %>%
+  group_by(MermaidID, Day, Alcohol) %>%
+  summarise(
+    Total_Forage = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = Alcohol,
+    values_from = Total_Forage,
+    values_fill = 0,
+    names_prefix = "Forage_"
+  ) %>%
+  left_join(stress_daily, by = c("MermaidID", "Day")) %>%
+  pivot_longer(
+    cols = c(Forage_Alcohol, Forage_NonAlcohol),
+    names_to = "Alcohol",
+    values_to = "Total_Forage"
+  ) %>%
+  mutate(
+    Alcohol = recode(
+      Alcohol,
+      "Forage_Alcohol" = "Alcohol",
+      "Forage_NonAlcohol" = "NonAlcohol"
+    ),
+    Alcohol = factor(Alcohol, levels = c("NonAlcohol", "Alcohol"))
+  )
+
+diet_stress_plot %>%
+  summarise(
+    Total_Rows = n(),
+    Missing_Stress = sum(!is.finite(Mean_Stress)),
+    Missing_Forage = sum(!is.finite(Total_Forage)),
+    Missing_Either = sum(!is.finite(Mean_Stress) | !is.finite(Total_Forage))
+  )
+
+ggplot(
+  diet_stress_plot,
+  aes(x = Mean_Stress, y = Total_Forage, color = MermaidID)
+) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_smooth(
+    aes(group = 1),
+    method = "lm",
+    se = TRUE,
+    color = "black",
+    linetype = "dashed"
+  ) +
+  labs(
+    x = "Mean Optimism",
+    y = "Daily Forage",
+    color = "Mermaid"
+  ) +
+  scale_color_manual(values = mermaid_palette) +
+  theme_minimal(base_size = 13) +
+  facet_wrap(~ Alcohol, scales = "free_x")
+
+diet_stress_model_data <- diet_stress_plot %>%
+  mutate(
+    Day = as.character(Day),
+    Day_num = match(
+      Day,
+      c("16-Oct", "17-Oct", "18-Oct", "19-Oct",
+        "20-Oct", "21-Oct", "22-Oct", "23-Oct")
+    )
+  ) %>%
+  filter(
+    is.finite(Mean_Stress),
+    is.finite(Total_Forage),
+    !is.na(Day_num)
+  )
+
+diet_stress_null <- gls(
+  Total_Forage ~ Alcohol + MermaidID + Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID/Alcohol),
+  data = diet_stress_model_data,
+  method = "ML"
+)
+
+diet_stress_additive <- gls(
+  Total_Forage ~ Mean_Stress + Alcohol + MermaidID + Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID/Alcohol),
+  data = diet_stress_model_data,
+  method = "ML"
+)
+
+diet_stress_interaction <- gls(
+  Total_Forage ~ Mean_Stress * Alcohol + MermaidID + Day,
+  correlation = corAR1(form = ~ Day_num | MermaidID/Alcohol),
+  data = diet_stress_model_data,
+  method = "ML"
+)
+
+anova(diet_stress_null, diet_stress_additive)
+AIC(diet_stress_null, diet_stress_additive)
+summary(diet_stress_additive)
+
+anova(diet_stress_additive, diet_stress_interaction)
+AIC(diet_stress_additive, diet_stress_interaction)
+summary(diet_stress_interaction)
+```
+
+```{r, PCA}
+habitat_vars <- c(
+  "Beach", "SaltMarsh", "CoastalDune",
+  "WetLab", "MaritimeForest"
+)
+
+beverage_vars <- c(
+  "Coffee", "Herbal Tea", "Milk", "Wine",
+  "PBR", "Two Hearted", "Modelo", "IPA",
+  "McLime", "McNormal", "Summer Shandy",
+  "Orange Shandy", "Lime Shandy", "Spotted Cow",
+  "Sparkling Water"
+)
+
+pca_beverage <- diet_analysis %>%
+  filter(Forage != "Water") %>%
+  group_by(MermaidID, Day, Forage) %>%
+  summarise(
+    Count = sum(Count, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = Forage,
+    values_from = Count,
+    values_fill = 0
+  ) %>%
+  mutate(
+    MermaidID = as.character(MermaidID),
+    Day = as.character(Day)
+  )
+
+pca_habitat <- daily_data %>%
+  mutate(
+    MermaidID = str_squish(as.character(MermaidID)),
+    Day = as.character(Day)
+  ) %>%
+  select(MermaidID, Day, all_of(habitat_vars))
+
+pca_data <- pca_habitat %>%
+  left_join(pca_beverage, by = c("MermaidID", "Day")) %>%
+  mutate(
+    across(-c(MermaidID, Day), ~replace_na(as.numeric(.), 0))
+  ) %>%
+  select(where(~ if (is.numeric(.)) sd(., na.rm = TRUE) > 0 else TRUE)) %>%
+  filter(if_all(-c(MermaidID, Day), is.finite))
+
+pca_variables <- pca_data %>%
+  select(-MermaidID, -Day)
+
+pca <- prcomp(
+  pca_variables,
+  center = TRUE,
+  scale. = TRUE
+)
+
+variance <- summary(pca)$importance[2, ] * 100
+
+pca_scores <- as.data.frame(pca$x[, 1:3]) %>%
+  bind_cols(pca_data %>% select(MermaidID, Day)) %>%
+  mutate(
+    MermaidID = factor(
+      MermaidID,
+      levels = levels(daily_data$MermaidID)
+    )
+  )
+
+arrow_scale <- 8
+
+loadings <- as.data.frame(pca$rotation[, 1:3]) %>%
+  rownames_to_column("Variable") %>%
+  mutate(
+    Category = case_when(
+      Variable %in% habitat_vars ~ "Habitat",
+      Variable %in% beverage_vars ~ "Beverage",
+      Variable == "Beer" ~ "Beverage",
+      TRUE ~ "Other"
+    ),
+    across(c(PC1, PC2, PC3), ~ .x * arrow_scale)
+  )
+
+mermaid_levels <- levels(pca_scores$MermaidID)
+
+mermaid_colors <- setNames(
+  rep_len(mermaid_palette, length(mermaid_levels)),
+  mermaid_levels
+)
+
+make_ellipse_2d <- function(data, level = 0.95, n = 100) {
+  center <- colMeans(data)
+  covariance <- cov(data)
+
+  eigen_result <- eigen(covariance, symmetric = TRUE)
+
+  if (any(eigen_result$values <= 1e-10)) {
+    return(NULL)
+  }
+
+  radius <- sqrt(qchisq(level, df = 2))
+  theta <- seq(0, 2 * pi, length.out = n)
+
+  circle <- cbind(cos(theta), sin(theta))
+
+  transform_matrix <-
+    eigen_result$vectors %*%
+    diag(sqrt(eigen_result$values))
+
+  ellipse <- radius * circle %*% t(transform_matrix)
+  ellipse <- sweep(ellipse, 2, center, "+")
+
+  as.data.frame(ellipse) %>%
+    setNames(c("PC1", "PC2"))
+}
+
+ellipse_data <- map_dfr(mermaid_levels, function(m) {
+  group_data <- pca_scores %>%
+    filter(MermaidID == m) %>%
+    select(PC1, PC2)
+
+  if (nrow(group_data) >= 4) {
+    ell <- make_ellipse_2d(group_data)
+
+    if (!is.null(ell)) {
+      ell$MermaidID <- m
+      return(ell)
+    }
+  }
+
+  tibble()
+})
+
+p2d <- ggplot() +
+  geom_polygon(
+    data = ellipse_data,
+    aes(
+      x = PC1, y = PC2,
+      fill = MermaidID,
+      group = MermaidID
+    ),
+    alpha = 0.08,
+    color = NA
+  ) +
+  geom_path(
+    data = ellipse_data,
+    aes(
+      x = PC1, y = PC2,
+      color = MermaidID,
+      group = MermaidID
+    ),
+    linewidth = 0.7
+  ) +
+  geom_point(
+    data = pca_scores,
+    aes(x = PC1, y = PC2, color = MermaidID),
+    size = 3.5,
+    alpha = 0.9
+  ) +
+  geom_segment(
+    data = filter(loadings, Category == "Habitat"),
+    aes(x = 0, y = 0, xend = PC1, yend = PC2),
+    color = "darkcyan",
+    linewidth = 0.9,
+    arrow = arrow(length = unit(0.2, "cm"), type = "closed")
+  ) +
+  geom_text(
+    data = filter(loadings, Category == "Habitat"),
+    aes(x = PC1, y = PC2, label = Variable),
+    color = "darkcyan",
+    size = 4.5,
+    fontface = "bold",
+    nudge_x = 0.12,
+    nudge_y = 0.08
+  ) +
+  geom_segment(
+    data = filter(loadings, Category == "Beverage"),
+    aes(x = 0, y = 0, xend = PC1, yend = PC2),
+    color = "#D47B62",
+    linewidth = 0.9,
+    arrow = arrow(length = unit(0.2, "cm"), type = "closed")
+  ) +
+  geom_text(
+    data = filter(loadings, Category == "Beverage"),
+    aes(x = PC1, y = PC2, label = Variable),
+    color = "#D47B62",
+    size = 4.5,
+    fontface = "bold",
+    nudge_x = 0.12,
+    nudge_y = 0.08
+  ) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "gray55",
+    linewidth = 0.6
+  ) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "gray55",
+    linewidth = 0.6
+  ) +
+  scale_color_manual(
+    values = mermaid_colors,
+    name = "Individual Mermaid"
+  ) +
+  scale_fill_manual(
+    values = mermaid_colors,
+    guide = "none"
+  ) +
+  labs(
+    x = paste0("PC1 (", round(variance[1], 1), "%)"),
+    y = paste0("PC2 (", round(variance[2], 1), "%)")
+  ) +
+  theme_classic() +
+  theme(
+    # Axis lines and ticks
+    axis.line = element_line(linewidth = 1.2, color = "black"),
+    axis.ticks = element_line(linewidth = 1.1, color = "black"),
+    axis.ticks.length = unit(0.2, "cm"),
+
+    # Axis text
+    axis.title = element_text(
+      size = 20,
+      face = "bold",
+      color = "black"
+    ),
+    axis.text = element_text(
+      size = 16,
+      color = "black"
+    ),
+
+    # Legend
+    legend.position = "right",
+    legend.title = element_text(size = 17, face = "bold"),
+    legend.text = element_text(size = 15),
+    legend.key.size = unit(0.8, "cm"),
+    legend.spacing.y = unit(0.2, "cm"),
+
+    # Background and margins
+    plot.background = element_rect(fill = "white", color = NA),
+    plot.margin = margin(15, 20, 15, 15)
+  )
+
+ggsave("p2d.png", p2d, width = 11, height = 8, dpi = 300)
+
+variance_table <- data.frame(
+  PC = paste0("PC", seq_along(variance)),
+  Variance_Explained = variance,
+  Cumulative_Variance = cumsum(variance)
+)
+
+variance_table
+
+pca_loadings <- as.data.frame(pca$rotation) %>%
+  rownames_to_column("Variable") %>%
+  mutate(
+    Category = if_else(
+      Variable %in% habitat_vars,
+      "Habitat",
+      "Beverage"
+    )
+  )
+
+pca_loadings %>%
+  arrange(desc(abs(PC1))) %>%
+  select(Variable, Category, PC1, PC2, PC3)
+
+pca_loadings %>%
+  select(Variable, Category, PC1, PC2) %>%
+  pivot_longer(
+    cols = c(PC1, PC2),
+    names_to = "Axis",
+    values_to = "Loading"
+  ) %>%
+  group_by(Axis) %>%
+  slice_max(abs(Loading), n = 5) %>%
+  arrange(Axis, desc(abs(Loading)))
+
+pca_scores %>%
+  group_by(MermaidID) %>%
+  summarise(
+    Mean_PC1 = mean(PC1),
+    SD_PC1 = sd(PC1),
+    Mean_PC2 = mean(PC2),
+    SD_PC2 = sd(PC2),
+    .groups = "drop"
+  ) %>%
+  arrange(Mean_PC1)
+
+pca_scores %>%
+  arrange(MermaidID, Day) %>%
+  select(MermaidID, Day, PC1, PC2, PC3)
+
+habitat_diet_model <- lmer(
+  PC1 ~ PC2 + (1 | MermaidID),
+  data = pca_scores
+)
+
+summary(habitat_diet_model)
+
+pca_scores %>%
+  group_by(MermaidID) %>%
+  summarise(
+    Mean_PC1 = mean(PC1),
+    Mean_PC2 = mean(PC2),
+    .groups = "drop"
+  ) %>%
+  arrange(Mean_PC1)
+```
+

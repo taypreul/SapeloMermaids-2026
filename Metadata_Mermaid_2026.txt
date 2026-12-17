@@ -1,0 +1,63 @@
+# Dataset Metadata: Daily Feelings, Habitat Use, and Drinking Behaviors During the 2026 Yahara Field Experience
+
+**Dataset title:** Daily Feelings, Habitat Use, and Drinking Behaviors During the 2026 Yahara Field Experience
+
+**Study location:** Yahara Lakes region, Wisconsin, USA
+
+**Geographic coordinates:** Not specified in the dataset.
+
+**Temporal coverage:** October 16–23, 2026
+
+**Study population:** Graduate students and field course participants
+
+**Primary research focus:** Daily variation in self-reported feelings, habitat use, and drinking behaviors among participants during an eight-day field experience.
+
+## Dataset Description
+
+This dataset contains repeated daily observations of participant-reported feelings, habitat use, beverage consumption, and environmental conditions collected during an eight-day field experience in October 2026 in the Yahara Lakes region of Wisconsin.
+
+Participants completed daily records documenting their feelings before fieldwork, after fieldwork, and following evening social activities. Participants also estimated the percentage of each day spent in different environments, including beaches, marshes, dunes, laboratory spaces, wooded areas, vehicles, and other locations.
+
+Daily beverage consumption was recorded, including water, coffee, tea, and various alcoholic and nonalcoholic beverages. Weather observations were also recorded throughout the study period to provide environmental context for daily participant experiences.
+
+The dataset includes participant demographic and academic information, allowing exploration of individual differences in daily experiences and behaviors. Repeated observations across participants provide an opportunity to examine temporal variation and relationships among reported feelings, habitat use, and beverage consumption.
+
+## Study Design
+
+The study followed nine participants over eight consecutive days, from October 16 through October 23, 2026. Each participant contributed daily observations of feelings and beverage consumption.
+
+Daily feelings were recorded at three time points:
+- **Pre-fieldwork:** Self-reported feelings before daily field activities.
+- **Post-fieldwork:** Self-reported feelings following daily field activities.
+- **Post-beer:** Self-reported feelings following evening social activities.
+
+Participants also estimated the proportion of each day spent in different environments. These observations provide an estimate of individual habitat use and daily activity patterns.
+
+Beverage consumption was recorded as daily quantities for individual beverage categories. Weather observations included daily minimum and maximum air temperatures, rainfall, and maximum wind speed.
+
+## Workbook Organization
+
+The Excel workbook contains five worksheets:
+
+1. **Demographics:** Participant names, assigned mermaid names, gender, year in school, academic laboratory affiliation, graduate program, thesis type, degree level (MS or PhD), home building, and field of study.
+
+2. **Daily Feelings:** Daily participant-reported feelings before fieldwork, after fieldwork, and following evening social activities. The worksheet also contains participant notes, estimated percentages of time spent in different environments, self-reported hangover ratings, and additional categorical feeling classifications.
+
+3. **Drink Log:** Daily beverage consumption records for each participant. Variables include ounces of water, cups of coffee, cups of herbal tea, milk, and quantities of individual alcoholic and nonalcoholic beverages.
+
+4. **Weather:** Daily environmental observations, including minimum air temperature (°C), maximum air temperature (°C), rainfall, and maximum wind speed.
+
+5. **Sheet5:** An incomplete and inconsistently formatted worksheet containing additional participant-day entries. This worksheet should be treated as an unverified supplemental record and excluded from primary analyses unless its contents can be reconciled with the finalized worksheets.
+
+## Data Structure and Processing
+
+The Daily Feelings and Drink Log worksheets each contain 72 observations, representing nine participants recorded over eight consecutive days. Observations are therefore repeated within individuals and should not be treated as statistically independent.
+
+Participant names and assigned mermaid names are used to connect demographic information with daily observations. Participant identifiers should be standardized before combining worksheets, particularly where whitespace or inconsistent naming occurs.
+
+Habitat-use variables are recorded as estimated percentages of time spent in individual environments. These variables represent participant-reported daily activity patterns rather than direct measurements of time or GPS-based habitat use.
+
+Beverage consumption variables represent daily self-reported quantities. Individual beverage categories should be retained when examining specific consumption patterns or combined only when the intended measurement and units are comparable.
+
+Weather observations are recorded at the daily level and can be joined to participant observations using the sampling date.
+
